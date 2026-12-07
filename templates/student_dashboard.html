@@ -1,99 +1,280 @@
-
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Student Dashboard | CampusCare</title>
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-          rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        .tracking-box {
+            min-width: 230px;
+            padding: 10px 0;
+        }
+
+        .tracking-steps {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .tracking-step {
+            text-align: center;
+            flex: 1;
+        }
+
+        .tracking-dot {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: #dee2e6;
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: auto;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .tracking-line {
+            height: 4px;
+            flex: 1;
+            background: #dee2e6;
+            margin: 0 3px;
+        }
+
+        .tracking-step.completed .tracking-dot,
+        .tracking-step.active .tracking-dot {
+            background: #198754;
+        }
+
+        .tracking-line.completed {
+            background: #198754;
+        }
+
+        .tracking-label {
+            font-size: 11px;
+            margin-top: 6px;
+            color: #6c757d;
+        }
+
+        .tracking-step.active .tracking-label {
+            color: #198754;
+            font-weight: bold;
+        }
+    </style>
 </head>
+
 <body class="bg-light">
 
-<nav class="navbar navbar-dark bg-dark">
-    <div class="container">
-        <a class="navbar-brand" href="/">CampusCare</a>
-        <a href="{{ url_for('logout') }}" class="btn btn-outline-light">
-            Logout
-        </a>
-    </div>
-</nav>
+    <!-- Navbar -->
+    <nav class="navbar navbar-dark bg-dark">
+        <div class="container">
+            <a class="navbar-brand" href="/">CampusCare</a>
 
-<div class="container py-5">
+            <a href="{{ url_for('logout') }}" class="btn btn-outline-light">
+                Logout
+            </a>
+        </div>
+    </nav>
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h2>Welcome, {{ current_user.name }}!</h2>
-            <p class="text-muted mb-0">Student Dashboard</p>
+    <div class="container py-5">
+
+        <!-- Dashboard Header -->
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h2>Welcome, {{ current_user.name }}!</h2>
+                <p class="text-muted mb-0">Student Dashboard</p>
+            </div>
+
+            <a href="{{ url_for('submit_complaint') }}" class="btn btn-primary">
+                + Submit Complaint
+            </a>
         </div>
 
-        <a href="{{ url_for('submit_complaint') }}"
-           class="btn btn-primary">
-            + Submit Complaint
-        </a>
-    </div>
-
-    {% with messages = get_flashed_messages() %}
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages() %}
         {% for message in messages %}
-            <div class="alert alert-info">{{ message }}</div>
+        <div class="alert alert-info alert-dismissible fade show">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
         {% endfor %}
-    {% endwith %}
+        {% endwith %}
 
-    <div class="card border-0 shadow-sm">
-        <div class="card-body">
-            <h4 class="mb-3">My Complaints</h4>
+        <!-- My Complaints -->
+        <div class="card border-0 shadow-sm">
+            <div class="card-body">
 
-            {% if complaints %}
+                <h4 class="mb-3">My Complaints</h4>
+
+                {% if complaints %}
+
                 <div class="table-responsive">
+
                     <table class="table table-bordered align-middle">
+
                         <thead class="table-dark">
                             <tr>
                                 <th>ID</th>
                                 <th>Title</th>
                                 <th>Category</th>
                                 <th>Location</th>
+                                <th>Description</th>
                                 <th>Status</th>
+                                <th>Complaint Tracking</th>
+                                <th>Assigned Department</th>
                                 <th>Date</th>
                             </tr>
                         </thead>
 
                         <tbody>
+
                             {% for complaint in complaints %}
-                                <tr>
-                                    <td>{{ complaint.id }}</td>
-                                    <td>{{ complaint.title }}</td>
-                                    <td>{{ complaint.category }}</td>
-                                    <td>{{ complaint.location }}</td>
-                                    <td>
-                                        {% if complaint.status == "Resolved" %}
-                                            <span class="badge bg-success">
-                                                Resolved
-                                            </span>
-                                        {% elif complaint.status == "In Progress" %}
-                                            <span class="badge bg-primary">
-                                                In Progress
-                                            </span>
-                                        {% else %}
-                                            <span class="badge bg-warning text-dark">
-                                                Pending
-                                            </span>
-                                        {% endif %}
-                                    </td>
-                                    <td>{{ complaint.created_at }}</td>
-                                </tr>
+
+                            <tr>
+
+                                <td>{{ complaint.id }}</td>
+
+                                <td>{{ complaint.title }}</td>
+
+                                <td>{{ complaint.category }}</td>
+
+                                <td>{{ complaint.location }}</td>
+
+                                <!-- Complaint Description -->
+                                <td>
+                                    {{ complaint.description }}
+                                </td>
+
+                                <!-- Complaint Status -->
+                                <td>
+
+                                    {% if complaint.status == "Resolved" %}
+
+                                    <span class="badge bg-success">
+                                        Resolved
+                                    </span>
+
+                                    {% elif complaint.status == "In Progress" %}
+
+                                    <span class="badge bg-primary">
+                                        In Progress
+                                    </span>
+
+                                    {% else %}
+
+                                    <span class="badge bg-warning text-dark">
+                                        Pending
+                                    </span>
+
+                                    {% endif %}
+
+                                </td>
+
+                                <td>
+                                    <div class="tracking-box">
+
+                                        <div class="tracking-steps">
+
+                                            <!-- Step 1: Submitted -->
+                                            <div class="tracking-step completed">
+                                                <div class="tracking-dot">1</div>
+                                                <div class="tracking-label">Submitted</div>
+                                            </div>
+
+                                            <div class="tracking-line
+                {% if complaint.status in ['In Progress', 'Resolved'] %}
+                    completed
+                {% endif %}">
+                                            </div>
+
+                                            <!-- Step 2: In Progress -->
+                                            <div class="tracking-step
+                {% if complaint.status == 'In Progress' %}
+                    active
+                {% elif complaint.status == 'Resolved' %}
+                    completed
+                {% endif %}">
+
+                                                <div class="tracking-dot">2</div>
+                                                <div class="tracking-label">In Progress</div>
+                                            </div>
+
+                                            <div class="tracking-line
+                {% if complaint.status == 'Resolved' %}
+                    completed
+                {% endif %}">
+                                            </div>
+
+                                            <!-- Step 3: Resolved -->
+                                            <div class="tracking-step
+                {% if complaint.status == 'Resolved' %}
+                    active
+                {% endif %}">
+
+                                                <div class="tracking-dot">3</div>
+                                                <div class="tracking-label">Resolved</div>
+                                            </div>
+
+                                        </div>
+
+                                    </div>
+                                </td>
+
+
+                                <!-- Assigned Department -->
+                                <td>
+
+                                    {% if complaint.department %}
+
+                                    <span class="badge bg-info text-dark">
+                                        {{ complaint.department }}
+                                    </span>
+
+                                    {% else %}
+
+                                    <span class="text-muted">
+                                        Not Assigned Yet
+                                    </span>
+
+                                    {% endif %}
+
+                                </td>
+
+                                <!-- Complaint Date -->
+                                <td>
+                                    {{ complaint.created_at }}
+                                </td>
+
+                            </tr>
+
                             {% endfor %}
+
                         </tbody>
+
                     </table>
+
                 </div>
-            {% else %}
+
+                {% else %}
+
                 <p class="text-muted">
                     You have not submitted any complaints yet.
                 </p>
-            {% endif %}
+
+                {% endif %}
+
+            </div>
         </div>
+
     </div>
 
-</div>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
 </body>
+
 </html>

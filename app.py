@@ -10,8 +10,17 @@ from flask_login import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timezone, timedelta
+from sqlalchemy import func, or_
 import os
-
+# this is for the pdf
+from io import BytesIO
+from flask import send_file
+from openpyxl import Workbook
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import inch
 app = Flask(__name__)
 
 app.config["SECRET_KEY"] = "campuscare-dev-key"
@@ -69,6 +78,7 @@ class Complaint(db.Model):
     description = db.Column(db.Text, nullable=False)
     category = db.Column(db.String(100), nullable=False)
     location = db.Column(db.String(150), nullable=False)
+    department = db.Column(db.String(100), nullable=True)
     status = db.Column(
         db.String(30),
         default="Pending",
@@ -95,16 +105,19 @@ def load_user(user_id):
     return db.session.get(User, int(user_id))
 
 
-# Home Page
+# # Home Page
+# # @app.route("/")
+# # def home():
+#     return """
+#     <h1>Welcome to CampusCare!</h1>
+#     <p>College Complaint Management System</p>
+#     <a href="/register">Student Registration</a>
+#     <br><br>
+#     <a href="/login">Student Login</a>
+#     """
 @app.route("/")
 def home():
-    return """
-    <h1>Welcome to CampusCare!</h1>
-    <p>College Complaint Management System</p>
-    <a href="/register">Student Registration</a>
-    <br><br>
-    <a href="/login">Student Login</a>
-    """
+    return render_template("home.html")
 
 
 # Student Registration
@@ -181,16 +194,14 @@ def login():
 @app.route("/dashboard")
 @login_required
 def dashboard():
-    if current_user.role != "student":
-        flash("You are not authorized to access this page.")
-        return redirect(url_for("home"))
 
-    complaints = (
-        Complaint.query
-        .filter_by(user_id=current_user.id)
-        .order_by(Complaint.id.desc())
-        .all()
-    )
+    if current_user.role == "admin":
+        return redirect(url_for("admin_dashboard"))
+
+    # Get Student Complaints
+    complaints = Complaint.query.filter_by(
+        user_id=current_user.id
+    ).order_by(Complaint.created_at.desc()).all()
 
     return render_template(
         "student_dashboard.html",
@@ -198,7 +209,8 @@ def dashboard():
     )
 
 
-# Admin Dashboard
+
+# Admin Dashboard with Search and Filters
 @app.route("/admin/dashboard")
 @login_required
 def admin_dashboard():
@@ -207,12 +219,51 @@ def admin_dashboard():
         flash("Access denied! Admin only.")
         return redirect(url_for("dashboard"))
 
-    complaints = (
-        Complaint.query
-        .order_by(Complaint.id.desc())
-        .all()
+    # Get filter values from URL
+    search = request.args.get("search", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    department_filter = request.args.get("department", "").strip()
+    category_filter = request.args.get("category", "").strip()
+
+    # Base complaint query
+    complaint_query = Complaint.query.join(
+        User, Complaint.user_id == User.id
     )
 
+    # Search by Student Name, Complaint Title or Description
+    if search:
+        complaint_query = complaint_query.filter(
+            or_(
+                User.name.ilike(f"%{search}%"),
+                Complaint.title.ilike(f"%{search}%"),
+                Complaint.description.ilike(f"%{search}%")
+            )
+        )
+
+    # Filter by Status
+    if status_filter:
+        complaint_query = complaint_query.filter(
+            Complaint.status == status_filter
+        )
+
+    # Filter by Department
+    if department_filter:
+        complaint_query = complaint_query.filter(
+            Complaint.department == department_filter
+        )
+
+    # Filter by Category
+    if category_filter:
+        complaint_query = complaint_query.filter(
+            Complaint.category == category_filter
+        )
+
+    # Get filtered complaints
+    complaints = complaint_query.order_by(
+        Complaint.id.desc()
+    ).all()
+
+    # Dashboard statistics (overall counts)
     total_complaints = Complaint.query.count()
 
     pending_complaints = Complaint.query.filter_by(
@@ -227,14 +278,52 @@ def admin_dashboard():
         status="Resolved"
     ).count()
 
+    # Department-wise Complaint Report (overall counts)
+    department_reports = db.session.query(
+        Complaint.department,
+        func.count(Complaint.id)
+    ).filter(
+        Complaint.department.isnot(None),
+        Complaint.department != ""
+    ).group_by(
+        Complaint.department
+    ).all()
+
+    # Get available departments and categories
+    departments = [
+        row[0] for row in db.session.query(
+            Complaint.department
+        ).filter(
+            Complaint.department.isnot(None),
+            Complaint.department != ""
+        ).distinct().order_by(Complaint.department).all()
+    ]
+
+    categories = [
+        row[0] for row in db.session.query(
+            Complaint.category
+        ).filter(
+            Complaint.category.isnot(None),
+            Complaint.category != ""
+        ).distinct().order_by(Complaint.category).all()
+    ]
+
     return render_template(
         "admin_dashboard.html",
         complaints=complaints,
         total_complaints=total_complaints,
         pending_complaints=pending_complaints,
         progress_complaints=progress_complaints,
-        resolved_complaints=resolved_complaints
+        resolved_complaints=resolved_complaints,
+        department_reports=department_reports,
+        departments=departments,
+        categories=categories,
+        search=search,
+        status_filter=status_filter,
+        department_filter=department_filter,
+        category_filter=category_filter
     )
+
 
 
 # Admin Update Complaint Status
@@ -271,6 +360,8 @@ def update_status(complaint_id):
     return redirect(url_for("admin_dashboard"))
 
 
+
+
 # Submit Complaint
 @app.route("/submit-complaint", methods=["GET", "POST"])
 @login_required
@@ -303,6 +394,197 @@ def submit_complaint():
         return redirect(url_for("dashboard"))
 
     return render_template("submit_complaint.html")
+
+# Assign Department to Complaint
+@app.route("/admin/assign-department/<int:complaint_id>", methods=["POST"])
+@login_required
+def assign_department(complaint_id):
+
+    if current_user.role != "admin":
+        flash("Access denied!")
+        return redirect(url_for("login"))
+
+    complaint = Complaint.query.get_or_404(complaint_id)
+
+    department = request.form.get("department", "").strip()
+
+    print("Complaint ID:", complaint_id)
+    print("Selected Department:", department)
+
+    if not department:
+        flash("Please select a department.")
+        return redirect(url_for("admin_dashboard"))
+
+    complaint.department = department
+    db.session.commit()
+
+    print("Saved Department:", complaint.department)
+
+    flash("Department assigned successfully!")
+    return redirect(url_for("admin_dashboard"))
+
+
+# Download Complaint Report in Excel
+@app.route("/admin/download-excel")
+@login_required
+def download_excel():
+
+    if current_user.role != "admin":
+        flash("Access denied! Admin only.")
+        return redirect(url_for("dashboard"))
+
+    complaints = Complaint.query.order_by(
+        Complaint.id.desc()
+    ).all()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Complaint Report"
+
+    headers = [
+        "ID",
+        "Student Name",
+        "Student Email",
+        "Title",
+        "Category",
+        "Location",
+        "Description",
+        "Department",
+        "Status",
+        "Date"
+    ]
+
+    sheet.append(headers)
+
+    for complaint in complaints:
+
+        sheet.append([
+            complaint.id,
+            complaint.student.name,
+            complaint.student.email,
+            complaint.title,
+            complaint.category,
+            complaint.location,
+            complaint.description,
+            complaint.department or "Not Assigned",
+            complaint.status,
+            complaint.created_at.strftime("%d-%m-%Y %I:%M %p")
+        ])
+
+    # Make header bold
+    for cell in sheet[1]:
+        cell.font = cell.font.copy(bold=True)
+
+    # Adjust column widths
+    column_widths = [8, 20, 28, 25, 18, 20, 40, 30, 18, 22]
+
+    for index, width in enumerate(column_widths, start=1):
+        sheet.column_dimensions[
+            sheet.cell(row=1, column=index).column_letter
+        ].width = width
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name="CampusCare_Complaint_Report.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+# Download Complaint Report in PDF
+@app.route("/admin/download-pdf")
+@login_required
+def download_pdf():
+
+    if current_user.role != "admin":
+        flash("Access denied! Admin only.")
+        return redirect(url_for("dashboard"))
+
+    complaints = Complaint.query.order_by(
+        Complaint.id.desc()
+    ).all()
+
+    output = BytesIO()
+
+    document = SimpleDocTemplate(
+        output,
+        pagesize=landscape(A4),
+        rightMargin=20,
+        leftMargin=20,
+        topMargin=25,
+        bottomMargin=25
+    )
+
+    styles = getSampleStyleSheet()
+
+    elements = []
+
+    elements.append(
+        Paragraph("CampusCare - Complaint Report", styles["Title"])
+    )
+
+    elements.append(Spacer(1, 15))
+
+    data = [[
+        "ID",
+        "Student",
+        "Title",
+        "Category",
+        "Location",
+        "Department",
+        "Status",
+        "Date"
+    ]]
+
+    for complaint in complaints:
+
+        data.append([
+            str(complaint.id),
+            Paragraph(complaint.student.name, styles["BodyText"]),
+            Paragraph(complaint.title, styles["BodyText"]),
+            Paragraph(complaint.category, styles["BodyText"]),
+            Paragraph(complaint.location, styles["BodyText"]),
+            Paragraph(
+                complaint.department or "Not Assigned",
+                styles["BodyText"]
+            ),
+            Paragraph(complaint.status, styles["BodyText"]),
+            complaint.created_at.strftime("%d-%m-%Y")
+        ])
+
+    table = Table(
+        data,
+        repeatRows=1,
+        colWidths=[30, 75, 95, 65, 70, 110, 65, 65]
+    )
+
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#212529")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("PADDING", (0, 0), (-1, -1), 5),
+    ]))
+
+    elements.append(table)
+
+    document.build(elements)
+
+    output.seek(0)
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name="CampusCare_Complaint_Report.pdf",
+        mimetype="application/pdf"
+    )
+
 
 
 # Logout
